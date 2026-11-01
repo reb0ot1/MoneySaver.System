@@ -32,10 +32,31 @@ public static class ServiceCollectionExtensions
 	{
 		return EntityFrameworkServiceCollectionExtensions.AddDbContext<TDbContext>(services.AddScoped<DbContext, TDbContext>(), (Action<DbContextOptionsBuilder>)delegate(DbContextOptionsBuilder options)
 		{
-			SqlServerDbContextOptionsExtensions.UseSqlServer(options, configuration.GetDefaultConnectionString(), (Action<SqlServerDbContextOptionsBuilder>)delegate(SqlServerDbContextOptionsBuilder sqloptions)
+			var connectionString = configuration.GetDefaultConnectionString();
+			var migrationsAssembly = configuration[ConfigurationExtensions.MigrationsAssemblyKey];
+			switch (configuration.GetDatabaseProvider())
 			{
-				sqloptions.EnableRetryOnFailure(10, TimeSpan.FromSeconds(30.0), (ICollection<int>)null);
-			});
+				case DatabaseProvider.PostgreSql:
+					options.UseNpgsql(connectionString, npgsqlOptions =>
+					{
+						npgsqlOptions.EnableRetryOnFailure(10, TimeSpan.FromSeconds(30.0), null);
+						if (!string.IsNullOrWhiteSpace(migrationsAssembly))
+						{
+							npgsqlOptions.MigrationsAssembly(migrationsAssembly);
+						}
+					});
+					break;
+				default:
+					SqlServerDbContextOptionsExtensions.UseSqlServer(options, connectionString, (Action<SqlServerDbContextOptionsBuilder>)delegate(SqlServerDbContextOptionsBuilder sqloptions)
+					{
+						sqloptions.EnableRetryOnFailure(10, TimeSpan.FromSeconds(30.0), (ICollection<int>)null);
+						if (!string.IsNullOrWhiteSpace(migrationsAssembly))
+						{
+							sqloptions.MigrationsAssembly(migrationsAssembly);
+						}
+					});
+					break;
+			}
 		}, ServiceLifetime.Scoped, ServiceLifetime.Scoped);
 	}
 
@@ -127,7 +148,15 @@ public static class ServiceCollectionExtensions
 
 	public static IServiceCollection AddHealth(this IServiceCollection services, IConfiguration configuration)
 	{
-		SqlServerHealthCheckBuilderExtensions.AddSqlServer(services.AddHealthChecks(), configuration.GetDefaultConnectionString());
+		var healthChecks = services.AddHealthChecks();
+		if (configuration.GetDatabaseProvider() == DatabaseProvider.PostgreSql)
+		{
+			healthChecks.AddNpgSql(configuration.GetDefaultConnectionString());
+		}
+		else
+		{
+			SqlServerHealthCheckBuilderExtensions.AddSqlServer(healthChecks, configuration.GetDefaultConnectionString());
+		}
 		return services;
 	}
 }
